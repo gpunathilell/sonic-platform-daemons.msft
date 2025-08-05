@@ -51,6 +51,8 @@ class DomInfoUpdateTask(threading.Thread):
         self.skip_cmis_mgr = skip_cmis_mgr
         self.sfp_obj_dict = sfp_obj_dict
         self.link_change_affected_ports = {}
+        # Track ports that have had their first DOM sensor info update
+        self.ports_with_first_dom_update = set()
         self.xcvr_table_helper = XcvrTableHelper(self.namespaces)
         self.xcvrd_utils = XCVRDUtils(self.sfp_obj_dict, helper_logger)
         self.dom_db_utils = DOMDBUtils(self.sfp_obj_dict, self.port_mapping, self.xcvr_table_helper, self.task_stopping_event, self.helper_logger)
@@ -263,6 +265,7 @@ class DomInfoUpdateTask(threading.Thread):
 
                 if not sfp_status_helper.detect_port_in_error_status(logical_port_name, self.xcvr_table_helper.get_status_sw_tbl(asic_index)):
                     if not xcvrd._wrapper_get_presence(physical_port):
+                        self.log_notice(f"Port {logical_port_name} is not present, ignored")
                         continue
 
                     try:
@@ -273,6 +276,10 @@ class DomInfoUpdateTask(threading.Thread):
                         continue
                     try:
                         self.dom_db_utils.post_port_dom_sensor_info_to_db(logical_port_name)
+                        # Check if this is the first time we're updating DOM sensor info for this port
+                        if logical_port_name not in self.ports_with_first_dom_update:
+                            self.log_notice(f"First DOM sensor info update for port {logical_port_name}")
+                            self.ports_with_first_dom_update.add(logical_port_name)
                     except (KeyError, TypeError) as e:
                         #continue to process next port since exception could be raised due to port reset, transceiver removal
                         self.log_warning("Got exception {} while processing dom info for port {}, ignored".format(repr(e), logical_port_name))
@@ -323,6 +330,8 @@ class DomInfoUpdateTask(threading.Thread):
                                 #continue to process next port since execption could be raised due to port reset, transceiver removal
                                 self.log_warning("Got exception {} while processing pm info for port {}, ignored".format(repr(e), logical_port_name))
                                 continue
+                else:
+                    self.log_notice(f"Port {logical_port_name} is in error status, ignored")
 
             # Set the periodic db update time after all the ports are processed
             if is_periodic_db_update_needed:
